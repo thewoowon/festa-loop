@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  role      String   @default("planner")
+  createdAt DateTime @default(now())
+
+  iterations Iteration[]
+  comments   Comment[]
+  projects   Project[]
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  projects Project[]
+}
+
+model Project {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  name           String
+  municipality   String
+  region         String
+  category       String
+  venueSummary   String?
+  targetAudience String?
+  conceptSummary String?
+  startDate      DateTime
+  endDate        DateTime
+  status         String    @default("draft")
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id])
+  createdBy  User        @relation(fields: [createdById], references: [id])
+  iterations Iteration[]
+  archive    Archive?
+}
+
+model Iteration {
+  id                   String   @id @default(cuid())
+  projectId            String
+  versionNumber        Int
+  title                String
+  summary              String?
+  assumptionsJson      String
+  simulationResultJson String?
+  scenarioJson         String?
+  status               String   @default("draft")
+  createdById          String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id])
+  comments  Comment[]
+  archive   Archive?
+}
+
+model Comment {
+  id          String   @id @default(cuid())
+  iterationId String
+  authorId    String
+  sectionKey  String?
+  type        String   @default("assumption")
+  content     String
+  resolved    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  iteration Iteration @relation(fields: [iterationId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id])
+}
+
+model Archive {
+  id               String   @id @default(cuid())
+  projectId        String   @unique
+  finalIterationId String   @unique
+  summary          String
+  decisionReason   String
+  actualVisitors   Int?     // 축제 종료 후 실제 방문자 수 (ML 학습 데이터로 활용)
+  createdAt        DateTime @default(now())
+
+  project        Project   @relation(fields: [projectId], references: [id])
+  finalIteration Iteration @relation(fields: [finalIterationId], references: [id])
+}
