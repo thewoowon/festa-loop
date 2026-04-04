@@ -8,6 +8,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { predictVisitors, type RegressionPrediction } from "./ml/visitor-regression";
 import { generateAIReview, type AIReview } from "./llm/review-generator";
+import { fetchTotalOutsiderVisitors } from "./tourism-data/kto-client";
+import { getMunicipalityCode } from "./tourism-data/area-codes";
 
 // Demo user
 const DEMO_USER_EMAIL = "minjun@gimcheon.go.kr";
@@ -303,4 +305,36 @@ export async function recordActualVisitors(
 
   const archive = await prisma.archive.findUnique({ where: { id: archiveId } });
   if (archive) revalidatePath(`/projects/${archive.projectId}/archive`);
+}
+
+export async function fetchAndRecordActualVisitors(archiveId: string): Promise<{
+  visitors: number | null;
+  source: "api" | "unavailable";
+}> {
+  const archive = await prisma.archive.findUnique({
+    where: { id: archiveId },
+    include: { project: true },
+  });
+  if (!archive) return { visitors: null, source: "unavailable" };
+
+  const codes = getMunicipalityCode(archive.project.municipality);
+  if (!codes) return { visitors: null, source: "unavailable" };
+
+  // 축제 기간 기준으로 조회
+  const start = archive.project.startDate;
+  const end = archive.project.endDate;
+  const startYmd = `${start.getFullYear()}${String(start.getMonth() + 1).padStart(2, "0")}${String(start.getDate()).padStart(2, "0")}`;
+  const endYmd = `${end.getFullYear()}${String(end.getMonth() + 1).padStart(2, "0")}${String(end.getDate()).padStart(2, "0")}`;
+
+  const visitors = await fetchTotalOutsiderVisitors(codes.signguCd, startYmd, endYmd);
+  if (!visitors) return { visitors: null, source: "unavailable" };
+
+  // 자동으로 DB에 저장
+  await prisma.archive.update({
+    where: { id: archiveId },
+    data: { actualVisitors: visitors },
+  });
+
+  revalidatePath(`/projects/${archive.projectId}/archive`);
+  return { visitors, source: "api" };
 }

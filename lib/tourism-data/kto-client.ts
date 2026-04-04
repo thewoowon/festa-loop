@@ -107,6 +107,24 @@ export async function fetchRlteList(areaCd: string, signguCd: string, baseYm: st
 // ─── 8. 기초 지자체 방문자수 빅데이터 ───────────────────────────────────────
 export async function fetchVisitorCount(signguCode: string, startYmd: string, endYmd: string) {
   return ktoFetch<KTOVisitorRaw>(DATALAB, "locgoRegnVisitrDDList", {
-    startYmd, endYmd, numOfRows: "30",
+    startYmd, endYmd, numOfRows: "100",
   });
+}
+
+// ─── 시군구별 외지인 방문자수 집계 ───────────────────────────────────────────
+// touDivCd=2 (외지인)만 필터링하여 합산
+export async function fetchTotalOutsiderVisitors(
+  signguCode: string,
+  startYmd: string,
+  endYmd: string
+): Promise<number | null> {
+  const raw = await fetchVisitorCount(signguCode, startYmd, endYmd);
+  const items = raw?.response?.body?.items?.item;
+  if (!items || items.length === 0) return null;
+
+  const total = items
+    .filter((item) => item.signguCode === signguCode && item.touDivCd === "2")
+    .reduce((sum, item) => sum + parseFloat(item.touNum || "0"), 0);
+
+  return Math.round(total);
 }

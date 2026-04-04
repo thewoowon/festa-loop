@@ -6,7 +6,7 @@
  * 2. mock 데이터 (fallback)
  */
 
-import { getAreaCode, getMonthSeason } from "./area-codes";
+import { getMunicipalityCode, getMonthSeason } from "./area-codes";
 import {
   fetchSvcDem,
   fetchSjrnDs,
@@ -33,15 +33,15 @@ export async function getRegionalDemandSignal(
   startDate: Date
 ): Promise<RegionalDemandSignal> {
   const season = getMonthSeason(startDate.getMonth() + 1);
-  const areaCd = getAreaCode(region);
+  const codes = getMunicipalityCode(municipality);
 
-  if (!hasApiKey() || !areaCd) {
+  if (!hasApiKey() || !codes) {
     return { ...mockRegionalDemand(municipality, season), source: "mock" };
   }
 
+  const { areaCd, signguCd } = codes;
   // 축제 날짜 기준 전년도 동월 데이터 사용 (예측보다 안정적)
   const baseYm = `${startDate.getFullYear() - 1}${String(startDate.getMonth() + 1).padStart(2, "0")}`;
-  const signguCd = ""; // 시군구 코드 미설정 시 광역 단위 조회
 
   const [svcDemRes, sjrnDsRes, touDivRes, cnctrRes] = await Promise.allSettled([
     fetchSvcDem(areaCd, signguCd, baseYm),
