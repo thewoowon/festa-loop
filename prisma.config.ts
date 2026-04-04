@@ -5,6 +5,7 @@ export default defineConfig({
   migrations: {
     path: "prisma/migrations",
   },
+  // @ts-ignore — authToken is a valid libsql field not yet typed in Prisma's defineConfig
   datasource: {
     url: process.env.TURSO_DATABASE_URL
       ? process.env.TURSO_DATABASE_URL.replace("libsql://", "libsql+https://")
