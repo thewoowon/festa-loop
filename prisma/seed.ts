@@ -4,8 +4,9 @@ import { runSimulation } from "../lib/simulation/engine";
 import type { IterationAssumptions } from "../lib/types";
 import { resolve } from "path";
 
-const dbPath = resolve(process.cwd(), "prisma/dev.db");
-const adapter = new PrismaLibSql({ url: `file:${dbPath}` });
+const url = process.env.TURSO_DATABASE_URL ?? `file:${resolve(process.cwd(), "prisma/dev.db")}`;
+const authToken = process.env.TURSO_AUTH_TOKEN;
+const adapter = new PrismaLibSql({ url, authToken });
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
