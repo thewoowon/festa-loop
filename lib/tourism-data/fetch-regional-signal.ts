@@ -2,26 +2,29 @@
  * 시뮬레이션 엔진에 주입할 RegionalDemandSignal을 API 또는 mock에서 조회
  *
  * 우선순위:
- * 1. KTO API (KTO_API_KEY 설정 시)
+ * 1. KTO API (KTO_ENCODING_API_KEY 설정 시)
  * 2. mock 데이터 (fallback)
  */
 
 import { getAreaCode, getMonthSeason } from "./area-codes";
 import {
-  fetchRegionalDemand,
-  fetchDemandIntensity,
-  fetchTourismDiversity,
-  fetchConcentrationPrediction,
+  fetchSvcDem,
+  fetchSjrnDs,
+  fetchTouDiv,
+  fetchCnctrRate,
   hasApiKey,
 } from "./kto-client";
 import { mockRegionalDemand, mockOverflowDestinations } from "./mock";
 import type { RegionalDemandSignal, RelatedDestination } from "./types";
 
-function normalizeIndex(raw: string | number | undefined, scale = 100): number {
-  const n = Number(raw ?? 0);
-  if (isNaN(n)) return 0.5;
-  // API 값이 0~100 스케일이면 0~1로 정규화, 이미 0~1이면 그대로
-  return scale > 1 ? Math.min(1, n / scale) : Math.min(1, Math.max(0, n));
+function toNumber(val: string | number | undefined): number {
+  const n = Number(val ?? 0);
+  return isNaN(n) ? 0 : n;
+}
+
+// API 값이 절대값(소비액, 방문자수 등)이므로 상대적 정규화
+function normalize(val: number, max: number): number {
+  return Math.min(1, Math.max(0, val / max));
 }
 
 export async function getRegionalDemandSignal(
@@ -37,51 +40,52 @@ export async function getRegionalDemandSignal(
   }
 
   // 축제 날짜 기준 전년도 동월 데이터 사용 (예측보다 안정적)
-  const year = String(startDate.getFullYear() - 1);
-  const month = String(startDate.getMonth() + 1).padStart(2, "0");
+  const baseYm = `${startDate.getFullYear() - 1}${String(startDate.getMonth() + 1).padStart(2, "0")}`;
+  const signguCd = ""; // 시군구 코드 미설정 시 광역 단위 조회
 
-  const [demandRaw, intensityRaw, diversityRaw, concentrationRaw] =
-    await Promise.allSettled([
-      fetchRegionalDemand(areaCd, year, month),
-      fetchDemandIntensity(areaCd, year, month),
-      fetchTourismDiversity(areaCd, year, month),
-      fetchConcentrationPrediction(areaCd),
-    ]);
+  const [svcDemRes, sjrnDsRes, touDivRes, cnctrRes] = await Promise.allSettled([
+    fetchSvcDem(areaCd, signguCd, baseYm),
+    fetchSjrnDs(areaCd, signguCd, baseYm),
+    fetchTouDiv(areaCd, signguCd, baseYm),
+    fetchCnctrRate(areaCd, signguCd),
+  ]);
 
-  // API 파싱 실패 시 mock fallback
   const fallback = mockRegionalDemand(municipality, season);
 
   try {
-    const demand = demandRaw.status === "fulfilled" ? demandRaw.value : null;
-    const intensity = intensityRaw.status === "fulfilled" ? intensityRaw.value : null;
-    const diversity = diversityRaw.status === "fulfilled" ? diversityRaw.value : null;
-    const concentration =
-      concentrationRaw.status === "fulfilled" ? concentrationRaw.value : null;
+    // 각 API 첫 번째 아이템 추출
+    const svcItem = svcDemRes.status === "fulfilled"
+      ? svcDemRes.value?.response?.body?.items?.item?.[0]
+      : null;
+    const sjrnItem = sjrnDsRes.status === "fulfilled"
+      ? sjrnDsRes.value?.response?.body?.items?.item?.[0]
+      : null;
+    const divItem = touDivRes.status === "fulfilled"
+      ? touDivRes.value?.response?.body?.items?.item?.[0]
+      : null;
+    const cnctrItem = cnctrRes.status === "fulfilled"
+      ? cnctrRes.value?.response?.body?.items?.item?.[0]
+      : null;
 
-    // 각 API에서 첫 번째 아이템 추출
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const di = (demand as any)?.response?.body?.items?.item?.[0];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ii = (intensity as any)?.response?.body?.items?.item?.[0];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const dvi = (diversity as any)?.response?.body?.items?.item?.[0];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ci = (concentration as any)?.response?.body?.items?.item?.[0];
-
-    const baseDemandIndex = di
-      ? Math.min(10, normalizeIndex(di.tourDemandIndex, 100) * 10)
+    // baseDemandIndex: 관광 서비스 수요 지수값 (0~10 스케일로 변환)
+    // tarSvcDemIxVal이 지수값 (보통 0~200 범위)
+    const baseDemandIndex = svcItem
+      ? Math.min(10, normalize(toNumber(svcItem.tarSvcDemIxVal), 200) * 10)
       : fallback.baseDemandIndex;
 
-    const demandIntensity = ii
-      ? normalizeIndex(ii.demandIntensityIndex, 100)
+    // demandIntensity: 체류 강도 지수 (타권역 방문자 비중 등, 0~100%)
+    const demandIntensity = sjrnItem
+      ? normalize(toNumber(sjrnItem.tarSjrnDsIxVal), 100)
       : fallback.demandIntensity;
 
-    const diversityIndex = dvi
-      ? normalizeIndex(dvi.touristDiversityIndex, 100)
+    // diversityIndex: 관광객 다양성 지수 (0~100)
+    const diversityIndex = divItem
+      ? normalize(toNumber(divItem.touDivIxVal), 100)
       : fallback.diversityIndex;
 
-    const concentrationPrediction = ci
-      ? normalizeIndex(ci.concentrationRate, 100)
+    // concentrationPrediction: 집중률 (0~100%)
+    const concentrationPrediction = cnctrItem
+      ? normalize(toNumber(cnctrItem.cnctrRate), 100)
       : fallback.concentrationPrediction;
 
     return {
@@ -103,14 +107,14 @@ export async function getRelatedDestinations(
   municipality: string,
   region: string
 ): Promise<RelatedDestination[]> {
-  // 현재는 mock 반환, API 연동 시 fetchAreaBasedTourList 결과로 대체
   const raw = mockOverflowDestinations(municipality);
   return raw.map((d, i) => ({
     id: String(i),
     name: d.name,
-    address: `${region} ${municipality}`,
+    regionName: `${region} ${municipality}`,
     tags: d.tags,
     distance: d.distance,
     category: "관광지",
+    rank: i + 1,
   }));
 }

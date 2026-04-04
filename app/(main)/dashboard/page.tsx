@@ -106,13 +106,13 @@ export default async function DashboardPage() {
               전체 보기 <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2">
             {projects.map((project) => {
               const latestIter = project.iterations[0];
               return (
                 <Link key={project.id} href={`/projects/${project.id}`}>
                   <Card className="hover:border-primary/50 transition-colors cursor-pointer">
-                    <CardContent className="py-3 px-4">
+                    <CardContent className="py-4 px-4">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{project.name}</p>

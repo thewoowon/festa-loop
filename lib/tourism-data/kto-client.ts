@@ -1,37 +1,46 @@
 /**
  * 한국관광공사 TourAPI 클라이언트
- * https://apis.data.go.kr/B551011/
- *
- * API 키는 .env.local의 KTO_API_KEY에 설정
- * 미설정 시 mock 데이터로 fallback
+ * 공공데이터포털 인코딩 키를 URL에 직접 삽입 (이중 인코딩 방지)
  */
 
-const BASE_URL = "https://apis.data.go.kr/B551011";
-const API_KEY = process.env.KTO_API_KEY;
+import type {
+  KTOSvcDemRaw,
+  KTOCulResDemRaw,
+  KTOSjrnDsRaw,
+  KTOExpDsRaw,
+  KTOTouDivRaw,
+  KTOCnctrRateRaw,
+  KTORlteRaw,
+  KTOVisitorRaw,
+} from "./types";
 
-function hasApiKey(): boolean {
-  return !!API_KEY && API_KEY !== "YOUR_API_KEY_HERE";
+// 인코딩 키를 URL에 직접 삽입 (searchParams.set() 사용 시 이중 인코딩 발생)
+const ENCODING_KEY = process.env.KTO_ENCODING_API_KEY;
+
+export function hasApiKey(): boolean {
+  return !!ENCODING_KEY && ENCODING_KEY !== "YOUR_API_KEY_HERE";
 }
 
 async function ktoFetch<T>(
+  baseUrl: string,
   endpoint: string,
   params: Record<string, string>
 ): Promise<T | null> {
   if (!hasApiKey()) return null;
 
-  const url = new URL(`${BASE_URL}/${endpoint}`);
-  url.searchParams.set("serviceKey", API_KEY!);
-  url.searchParams.set("MobileOS", "ETC");
-  url.searchParams.set("MobileApp", "FESTA_LOOP");
-  url.searchParams.set("_type", "json");
-  for (const [k, v] of Object.entries(params)) {
-    url.searchParams.set(k, v);
-  }
+  const queryParams = new URLSearchParams({
+    MobileOS: "ETC",
+    MobileApp: "FESTA_LOOP",
+    _type: "json",
+    numOfRows: "10",
+    pageNo: "1",
+    ...params,
+  });
+
+  const rawUrl = `${baseUrl}/${endpoint}?serviceKey=${ENCODING_KEY}&${queryParams.toString()}`;
 
   try {
-    const res = await fetch(url.toString(), {
-      next: { revalidate: 86400 }, // 하루 캐시 (공공데이터는 자주 변하지 않음)
-    });
+    const res = await fetch(rawUrl, { next: { revalidate: 86400 } });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -39,98 +48,65 @@ async function ktoFetch<T>(
   }
 }
 
-// ─── 1. 지역별 관광 자원 수요 ────────────────────────────────────────────────
-export async function fetchRegionalDemand(areaCd: string, year: string, month: string) {
-  return ktoFetch("TouristResourceDemandService/getTouristResourceDemandList", {
-    areaCd,
-    year,
-    month,
-    numOfRows: "1",
-    pageNo: "1",
+const SVC_DEM = "https://apis.data.go.kr/B551011/AreaTarResDemService";
+const DEM_DS  = "https://apis.data.go.kr/B551011/AreaTarDemDsService";
+const DIV     = "https://apis.data.go.kr/B551011/AreaTarDivService";
+const CNCTR   = "https://apis.data.go.kr/B551011/TatsCnctrRateService";
+const RLTE    = "https://apis.data.go.kr/B551011/TarRlteTarService1";
+const DATALAB = "https://apis.data.go.kr/B551011/DataLabService";
+
+// ─── 1. 지역별 관광 서비스 수요 (SNS 언급량, 소비액, 내비 검색량) ──────────
+export async function fetchSvcDem(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTOSvcDemRaw>(SVC_DEM, "areaTarSvcDemList", {
+    areaCd, signguCd, baseYm, tarSvcDemIxCd: "11",
   });
 }
 
-// ─── 2. 지역별 관광 수요 강도 ────────────────────────────────────────────────
-export async function fetchDemandIntensity(areaCd: string, year: string, month: string) {
-  return ktoFetch("TourismDemandIntensityService/getTourismDemandIntensityList", {
-    areaCd,
-    year,
-    month,
-    numOfRows: "1",
-    pageNo: "1",
+// ─── 2. 지역별 문화 자원 수요 (내비 문화관광 유형 검색량) ────────────────────
+export async function fetchCulResDem(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTOCulResDemRaw>(SVC_DEM, "areaCulResDemList", {
+    areaCd, signguCd, baseYm, culResDemIxCd: "12",
   });
 }
 
-// ─── 3. 지역별 관광 다양성 ───────────────────────────────────────────────────
-export async function fetchTourismDiversity(areaCd: string, year: string, month: string) {
-  return ktoFetch("TourismDiversityService/getTourismDiversityList", {
-    areaCd,
-    year,
-    month,
-    numOfRows: "1",
-    pageNo: "1",
+// ─── 3. 지역별 관광 체류 강도 (타권역 방문자 비중, 숙박 비중) ────────────────
+export async function fetchSjrnDs(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTOSjrnDsRaw>(DEM_DS, "areaTarSjrnDsList", {
+    areaCd, signguCd, baseYm, tarSjrnDsIxCd: "21",
   });
 }
 
-// ─── 4. 관광지 집중률 방문자 추이 예측 ──────────────────────────────────────
-export async function fetchConcentrationPrediction(areaCd: string) {
-  return ktoFetch("TourismConcentrationPredictionService/getTourismConcentrationPredictionList", {
-    areaCd,
-    numOfRows: "5",
-    pageNo: "1",
+// ─── 4. 지역별 관광 소비 강도 (외지인 소비액, 방문 소비액) ──────────────────
+export async function fetchExpDs(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTOExpDsRaw>(DEM_DS, "areaTarExpDsList", {
+    areaCd, signguCd, baseYm, tarExpDsIxCd: "22",
   });
 }
 
-// ─── 5. 관광지별 연관 관광지 ─────────────────────────────────────────────────
-export async function fetchRelatedDestinations(contentId: string, contentTypeId = "15") {
-  return ktoFetch("KorService1/detailCommon1", {
-    contentId,
-    contentTypeId,
-    defaultYN: "Y",
-    firstImageYN: "Y",
-    areacodeYN: "Y",
-    addrinfoYN: "Y",
-    mapinfoYN: "Y",
-    numOfRows: "10",
-    pageNo: "1",
+// ─── 5. 지역별 관광객 다양성 (연령대별 방문객 수) ───────────────────────────
+export async function fetchTouDiv(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTOTouDivRaw>(DIV, "areaTouDivList", {
+    areaCd, signguCd, baseYm, touDivIxCd: "31",
   });
 }
 
-// ─── 6. 기초지자체 중심 관광지 ───────────────────────────────────────────────
-export async function fetchCentralTouristSpots(areaCd: string, sigunguCd?: string) {
-  return ktoFetch("CentralTouristSpotService/getCentralTouristSpotList", {
-    areaCd,
-    ...(sigunguCd ? { sigunguCd } : {}),
-    numOfRows: "10",
-    pageNo: "1",
+// ─── 6. 관광지 집중률 방문자 추이 예측 (향후 30일) ──────────────────────────
+export async function fetchCnctrRate(areaCd: string, signguCd: string) {
+  return ktoFetch<KTOCnctrRateRaw>(CNCTR, "tatsCnctrRatedList", {
+    areaCd, signguCd, numOfRows: "5",
   });
 }
 
-// ─── 7. 관광 빅데이터 방문자수 ───────────────────────────────────────────────
-export async function fetchBigDataVisitorCount(areaCd: string, year: string, month: string) {
-  return ktoFetch("TourismBigDataService/getTourismBigDataList", {
-    areaCd,
-    year,
-    month,
-    numOfRows: "1",
-    pageNo: "1",
+// ─── 7. 관광지별 연관 관광지 (지역 기반) ────────────────────────────────────
+export async function fetchRlteList(areaCd: string, signguCd: string, baseYm: string) {
+  return ktoFetch<KTORlteRaw>(RLTE, "areaBasedList1", {
+    areaCd, signguCd, baseYm, numOfRows: "5",
   });
 }
 
-// ─── 국문 관광정보 (지역기반 관광지 검색) ────────────────────────────────────
-export async function fetchAreaBasedTourList(
-  areaCd: string,
-  sigunguCd: string,
-  contentTypeId = "15" // 15=축제공연행사
-) {
-  return ktoFetch("KorService1/areaBasedList1", {
-    areaCode: areaCd,
-    sigunguCode: sigunguCd,
-    contentTypeId,
-    numOfRows: "10",
-    pageNo: "1",
-    arrange: "P", // 인기순
+// ─── 8. 기초 지자체 방문자수 빅데이터 ───────────────────────────────────────
+export async function fetchVisitorCount(signguCode: string, startYmd: string, endYmd: string) {
+  return ktoFetch<KTOVisitorRaw>(DATALAB, "locgoRegnVisitrDDList", {
+    startYmd, endYmd, numOfRows: "30",
   });
 }
-
-export { hasApiKey };
